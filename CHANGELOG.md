@@ -1,0 +1,55 @@
+# 更新记录
+
+## 0.4.5 (2026-12-17)
+
+- 仓库迁移到新 GitHub：`https://github.com/Haoming0311/dsh-deferred-approvals`。
+- 审批挂起通知补上等待档用法：`deferredNotice` 两个分支和系统提示 `POLICY` 都写明「下一步依赖授权结果 → 用 `pending(action="wait", value="2m")` 后重试，或写 `[wait:2m]`」；能并行做别的事则保持默认 `continue`。
+- 锁定 `ask_user_question` 等待时长：新增配置 `lockAskTimeout`（默认 `true`）与 `askTimeoutSeconds`（默认 `20`）；模型显式传不等于锁定值的 `timeout`（含 `-1`）会在 `tools/pre-execute` 被拒，问题不会发出，并提示去掉参数后重试。系统提示新增 `timed-questions:policy` 段落。
+- 测试更新：`test/run.mjs` 覆盖 waterfall 链、超时锁定（120 / -1 / 10 被拒，缺省与 20 放行）和等待档提示。
+
+## 0.4.1 (2026-11-26)
+
+- 与 0.4.0 内容相同：npm 上残留了一个 staged 的 0.4.0（`E409 Cannot publish over previously staged version`），`npm unpublish` 清不掉，改发 0.4.1。
+
+- 新增**等待档**：模型可以在发起前选“这次我要等结果”，不再一律挂起。
+  - 会话级：`pending(action="wait", value="continue" | "2m" | "15m" | "forever")`；单次调用：在 `justification` 里写 `[wait:2m]`（也接受 `90s`、`10m`），优先级单次 > 会话 > 默认 `continue`。
+  - 选了等待档后，插件占住这次调用直到用户决定或超时，**在同一次工具调用里**返回真实结果——按时批准就是 1 步，省掉“挂起后再想一步”的完整上下文；`forever` 等价原生阻塞但保留插件卡片与台账。
+- 限时等待超时返回“等待超时、未执行”，并给模型三个选项：标 `[wait:forever]` 重试继续等、先做别的（待办保留后台）、`pending cancel` 撤销；不要用同样短档轮询。
+- 超时的待办保持 pending，用户之后批准仍走“一次性授权 + 重试通知”；等待中的待办不会被 ttl 或软上限清理掉。
+- 标记从审批卡片文案里剥离，且不参与参数指纹（不影响批准后重试匹配）。
+- `pending(action="list")` 增加“等待策略（本会话）”一行与“模型正在等 / 上次等待已超时”；面板卡片显示“模型正在等你 · 剩约 N 分钟”。
+- 新增配置 `allowWaitIntent`（默认 `true`，总开关）与 `maxWaitMinutes`（默认 `15`，限时档上限；`forever` 不受限）。
+- 回归测试扩到 76 项：内联放行不投递宿主事件、超时文案与重试、单次标记覆盖会话策略、`forever`、等待中取消、标记剥离。
+
+## 0.3.8 (2026-11-25)
+
+- README 顶部补中英双语门牌行（英文读者可直达文末英文版与 README.en.md）。
+- package.json 版本号与 npm 对齐（0.3.7 已发布，但那次发布的提交没推到 GitHub；0.3.9 为徽章补丁，与之一并补记）。
+
+## 0.3.6 (2026-11-24)
+
+- 新增 `interruptOnDecision: model` 模式，并把它设为**默认值**：用户在我思考期间做审批决定时要不要打断我，由模型自己决定——默认不打断（决定在下一步边界送达），模型需要时用 `pending(action="interrupt", value="on")` 打开、`value="off"` 关回、`value="clear"` 回默认；固定 `true`/`false` 时模型侧调用会被拒绝并说明宿主设置。
+- `pending(action="list")` 增加本会话打断策略一行，模型随时能看到自己是 on 还是 off。
+- 回归测试补 `interruptOnDecision: model` 一节（默认不打断 / 开启后中断 / 关回 steer / clear / 固定值不可覆盖），并修掉 2026-11-23 起 decide 路由要求 `sessionId` 后遗留的 7 处过期调用；当前 51 项断言全过。
+
+## 0.3.5 (2026-11-24)
+
+- 剩余硬编码中文接入字典：mimo-tts 的两条报错、试听默认文本、动作行标签「播报」；deferred-approvals 的三种权限模式标签与「仅本次调用」后缀。界面语言随宿主 locale 自动切换。
+
+## 0.3.4 (2026-11-24)
+
+- README.md 改为中英双语：英文整段并入默认 README（npm 页面、GitHub 首页、插件目录都能直接读到英文），README.en.md 保留为独立单语文件。
+
+## 0.3.3 (2026-11-24)
+
+- README 增加「你可能正卡在这几件事上 / 装上之后」两节（中英文）。
+
+## 0.3.2 (2026-11-24)
+
+修复：
+
+- /api/deferred-approvals/decide 在缺少 sessionId 时，owned() 判断恒为真，可跨会话批准他人的待办；现在缺 sessionId 直接返回 400 session-required。
+- grantFor() 清理授权时可能误删其它会话的 grant。
+- 离线队列没有长度上限，长时间离线会无限堆积；现在封顶 50 条。
+
+更早版本的记录见仓库 git 历史。
