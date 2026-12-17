@@ -95,10 +95,9 @@ export function apply(ctx, rawConfig) {
 
   const state = {
     items: new Map(), // 待办 id -> item
-    byFingerprint: new Map(), // 指纹 -> 待办 id（只含 pending）
     callInfo: new Map(), // callId -> 参数快照
     deferredCalls: new Map(), // callId -> 改写文案所需的元数据
-    grants: new Map(), // 指纹 -> { sessionId, expiresAt }
+    grants: new Map(), // sessionId + 指纹 -> 一次性授权队列 [{ sessionId, fingerprint, expiresAt }]（每项只能用一次，只在本会话内有效）
     rules: new Map(), // ruleId -> 本对话放行规则
     offline: new Map(), // sessionId -> 待送达文本数组
     audit: [], // 最近的决定记录（调试用）
@@ -282,7 +281,7 @@ export function apply(ctx, rawConfig) {
       meta.waitForever = intent.kind === 'forever'
     }
     if (!item.waiters) item.waiters = new Set()
-    // 同指纹的重复调用共享一个计时器：先发起的那次决定档位。
+    // 每次审批请求各自持有一条待办（不再按参数指纹合并），这里记录的是本次调用的等待计时。
     if (item.waitUntil === undefined) {
       item.waitStartedAt = Date.now()
       item.waitTimeout = false
@@ -377,13 +376,13 @@ export function apply(ctx, rawConfig) {
   function removeItem(item) {
     if (!item) return
     state.items.delete(item.id)
-    if (state.byFingerprint.get(item.fingerprint) === item.id) state.byFingerprint.delete(item.fingerprint)
   }
 
-  function expireOldest() {
+  function expireOldest(sessionId) {
     let oldest = undefined
     for (const item of state.items.values()) {
       if (item.status !== 'pending') continue
+      if (sessionId && item.sessionId !== sessionId) continue
       // 模型正在等的待办不能被新请求挤掉：它背后有一次真实的工具调用占着。
       if (hasWaiters(item)) continue
       if (oldest === undefined || item.createdAt < oldest.createdAt) oldest = item
@@ -396,18 +395,14 @@ export function apply(ctx, rawConfig) {
 
   function createPending(agent, request) {
     const sessionId = agent.session.id
-    const info = state.callInfo.get(request.callId)
+    const rawInfo = state.callInfo.get(request.callId)
+    const info = rawInfo && rawInfo.sessionId === sessionId ? rawInfo : undefined
     const fingerprint = info?.fingerprint ?? `call:${request.callId ?? randomUUID()}`
     const classKey = info?.classKey ?? `${request.toolName}|`
-    const existingId = state.byFingerprint.get(fingerprint)
-    if (existingId !== undefined) {
-      const existing = state.items.get(existingId)
-      if (existing && existing.status === 'pending') return { item: existing, duplicate: true }
-      state.byFingerprint.delete(fingerprint)
-    }
 
     const cap = hasLiveClient() ? Infinity : cfg.softCapAway
-    while (itemCount() >= cap) expireOldest()
+    // 待办与容量都按会话隔离：一个会话的请求不能复用、合并或挤掉别的会话的待办。
+    while (itemCount(sessionId) >= cap) expireOldest(sessionId)
 
     const now = Date.now()
     const id = `A${++state.seq}`
@@ -428,7 +423,6 @@ export function apply(ctx, rawConfig) {
       expiresAt: now + cfg.ttlMinutes * 60000,
     }
     state.items.set(id, item)
-    state.byFingerprint.set(fingerprint, id)
     return { item, duplicate: false }
   }
 
@@ -439,17 +433,47 @@ export function apply(ctx, rawConfig) {
     return undefined
   }
 
+  function grantKey(sessionId, fingerprint) {
+    return `${sessionId}\u0000${fingerprint}`
+  }
+
+  function setOnceGrant(sessionId, fingerprint, now) {
+    const key = grantKey(sessionId, fingerprint)
+    const queue = (state.grants.get(key) ?? []).filter((grant) => grant.expiresAt > now)
+    queue.push({
+      sessionId,
+      fingerprint,
+      expiresAt: now + cfg.grantMinutes * 60000,
+    })
+    state.grants.set(key, queue)
+  }
+
+  function clearOnceGrant(sessionId, fingerprint) {
+    state.grants.delete(grantKey(sessionId, fingerprint))
+  }
+
   function grantFor(sessionId, fingerprint) {
-    const grant = state.grants.get(fingerprint)
-    if (!grant) return undefined
-    // 2026-11-23 修：原来 sessionId 不匹配时也会 delete，导致「另一个会话来查同一个指纹」
-    // 把本会话刚点的「允许一次」悄悄删掉（表现为点了允许还要再点一次）。只在过期时才删。
-    if (grant.expiresAt <= Date.now()) {
-      state.grants.delete(fingerprint)
+    const key = grantKey(sessionId, fingerprint)
+    const queue = state.grants.get(key)
+    if (!queue || queue.length === 0) return undefined
+    const now = Date.now()
+    while (queue.length > 0 && queue[0].expiresAt <= now) queue.shift()
+    if (queue.length === 0) {
+      state.grants.delete(key)
       return undefined
     }
-    if (grant.sessionId !== sessionId) return undefined
-    return grant
+    return queue[0]
+  }
+
+  /** 一次性授权只能消费一次：只对应一次获批后的重试，不会放行之后相同参数的其它调用。 */
+  function consumeOnceGrant(sessionId, fingerprint) {
+    const key = grantKey(sessionId, fingerprint)
+    const queue = state.grants.get(key)
+    if (!queue || queue.length === 0) return
+    const now = Date.now()
+    while (queue.length > 0 && queue[0].expiresAt <= now) queue.shift()
+    if (queue.length > 0) queue.shift()
+    if (queue.length === 0) state.grants.delete(key)
   }
 
   function snapshot(sessionId) {
@@ -617,12 +641,13 @@ export function apply(ctx, rawConfig) {
           return next()
         }
         const sessionId = request.agent.session.id
-        const info = state.callInfo.get(request.callId)
+        const rawInfo = state.callInfo.get(request.callId)
+        const info = rawInfo && rawInfo.sessionId === sessionId ? rawInfo : undefined
 
         if (info) {
           const grant = grantFor(sessionId, info.fingerprint)
           if (grant) {
-            state.grants.delete(info.fingerprint)
+            consumeOnceGrant(sessionId, info.fingerprint)
             audit('auto-grant-once', { id: 'grant', toolName: request.toolName }, info.fingerprint)
             return 'allowed-once'
           }
@@ -860,8 +885,8 @@ export function apply(ctx, rawConfig) {
     const key = normalizeId(id)
     const noteText = typeof note === 'string' ? note.trim().slice(0, 500) : ''
     const now = Date.now()
-    // sessionId 为可选增强：带了就校验归属（防跨会话误点），旧客户端不带则放行（平滑过渡）。
-    const owned = (entry) => !sessionId || entry.sessionId === sessionId
+    // 待办、决定与迟到决定都按会话隔离；缺 sessionId 一律不匹配，不能跨会话批准/拒绝。
+    const owned = (entry) => Boolean(sessionId) && entry.sessionId === sessionId
     const item = state.items.get(key)
 
     if (item && item.status === 'pending' && !owned(item)) return { ok: false, error: 'not-found' }
@@ -891,7 +916,7 @@ export function apply(ctx, rawConfig) {
       return { ok: true }
     }
     if (decision === 'once') {
-      state.grants.set(item.fingerprint, { sessionId: item.sessionId, expiresAt: now + cfg.grantMinutes * 60000 })
+      setOnceGrant(item.sessionId, item.fingerprint, now)
       rememberDecision(item, 'once', noteText)
       removeItem(item)
       audit('allowed-once', item)
@@ -953,7 +978,7 @@ export function apply(ctx, rawConfig) {
     }
     if (decision === 'deny') {
       // 用户最新意图优先：撤掉此前留下的放行。
-      state.grants.delete(entry.fingerprint)
+      clearOnceGrant(entry.sessionId, entry.fingerprint)
       for (const rule of [...state.rules.values()]) {
         if (rule.sessionId === entry.sessionId && rule.classKey === entry.classKey) state.rules.delete(rule.id)
       }
@@ -965,7 +990,7 @@ export function apply(ctx, rawConfig) {
       return { ok: true, late: true }
     }
     if (decision === 'once') {
-      state.grants.set(entry.fingerprint, { sessionId: entry.sessionId, expiresAt: now + cfg.grantMinutes * 60000 })
+      setOnceGrant(entry.sessionId, entry.fingerprint, now)
       entry.decision = 'once'
       entry.note = note
       entry.at = now
@@ -1301,8 +1326,10 @@ export function apply(ctx, rawConfig) {
             audit('expired', item)
           }
         }
-        for (const [fingerprint, grant] of [...state.grants]) {
-          if (grant.expiresAt <= now) state.grants.delete(fingerprint)
+        for (const [key, queue] of [...state.grants]) {
+          const alive = queue.filter((grant) => grant.expiresAt > now)
+          if (alive.length === 0) state.grants.delete(key)
+          else if (alive.length !== queue.length) state.grants.set(key, alive)
         }
         for (const [callId, info] of [...state.callInfo]) {
           if (now - info.at > 3600000) state.callInfo.delete(callId)

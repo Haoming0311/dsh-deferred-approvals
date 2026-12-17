@@ -309,6 +309,67 @@ assert(postAbort.feedback[0].text.includes('审批取消'), 'aborted call result
 const afterAbort = await stateSnapshot()
 assert(!afterAbort.items.some((entry) => entry.waiting), 'aborted wait no longer shows as waiting')
 
+// 11g) 按会话隔离：相同参数、不同会话各自一条待办；一次批准不跨会话生效
+const SEC_ARGS = { command: 'security-scope-1', sandbox_permissions: 'workspace-write', justification: 'j' }
+const rec3 = { cancel: [], steer: [], followup: [] }
+const agent3 = {
+  session: { id: 's3' },
+  status: 'idle',
+  cancel(...a) { rec3.cancel.push(a) },
+  steer(...a) { rec3.steer.push(a) },
+  followup(...a) { rec3.followup.push(a) },
+}
+agents.set('s3', agent3)
+async function pendIn(agentObj, callId, args) {
+  pre({ callId, agent: agentObj, name: 'pwsh', arguments: args })
+  const outcome = await approval({ agent: agentObj, callId, toolName: 'pwsh', reason: 'r', displayReason: 'd' })
+  await post({ callId, agent: agentObj, name: 'pwsh' })
+  return outcome
+}
+assert((await attempt('sec-s1-a', SEC_ARGS)) === 'rejected', 'security: s1 request pended')
+assert((await pendIn(agent3, 'sec-s3-a', SEC_ARGS)) === 'rejected', 'security: s3 same-params request pended separately')
+const snapSec = await stateSnapshot()
+const s1SecItem = snapSec.items.find((entry) => entry.sessionId === 's1' && entry.summary.includes('security-scope-1'))
+const s3SecItem = snapSec.items.find((entry) => entry.sessionId === 's3' && entry.summary.includes('security-scope-1'))
+assert(Boolean(s1SecItem && s3SecItem) && s1SecItem.id !== s3SecItem.id, 'security: same-params pending items are separate per session')
+const crossSecDecide = await decide(s1SecItem.id, 'once', undefined, 's3')
+assert(crossSecDecide.ok === false && crossSecDecide.error === 'not-found', 'security: another session cannot approve this pending item')
+const secS1Decide = await decide(s1SecItem.id, 'once', undefined, 's1')
+assert(secS1Decide.ok === true, 'security: owner session approves its own pending item')
+assert((await pendIn(agent3, 'sec-s3-r1', SEC_ARGS)) === 'rejected', 'security: s1 one-shot grant does not auto-allow s3 same-params call')
+assert((await attempt('sec-s1-r1', { ...SEC_ARGS, justification: 'changed' })) === 'allowed-once', 'security: approved s1 retry consumes its one-shot grant')
+assert((await attempt('sec-s1-r2', SEC_ARGS)) === 'rejected', 'security: second s1 same-params call is not auto-allowed')
+
+// 11h) 相同参数并发等待：各自一条待办，一次允许只放行对应的那一次调用
+const CONC_ARGS = { command: 'security-concurrent-wait', sandbox_permissions: 'workspace-write', justification: 'j [wait:forever]' }
+const concP1 = startAttempt('conc-w1', CONC_ARGS)
+const concP2 = startAttempt('conc-w2', CONC_ARGS)
+let concItems = []
+for (let i = 0; i < 100; i += 1) {
+  const snap = await stateSnapshot()
+  concItems = snap.items.filter((entry) => entry.sessionId === 's1' && entry.waiting && entry.summary.includes('security-concurrent-wait'))
+  if (concItems.length >= 2) break
+  await sleep(10)
+}
+assert(concItems.length === 2 && concItems[0].id !== concItems[1].id, 'security: concurrent same-params waits each get their own pending item')
+const concFirst = concItems[0]
+const concSecond = concItems[1]
+const concDec1 = await decide(concFirst.id, 'once', undefined, 's1')
+assert(concDec1.ok === true && concDec1.inline === true, 'security: approve once resolves its waiting item inline')
+assert((await concP1) === 'allowed-once', 'security: only the corresponding held call gets allowed-once')
+const secondBefore = await Promise.race([
+  concP2.then((v) => `resolved:${v}`),
+  sleep(80).then(() => 'pending'),
+])
+assert(secondBefore === 'pending', 'security: identical-params concurrent wait stays pending after the first decision')
+const snapMid = await stateSnapshot()
+assert(snapMid.items.some((entry) => entry.id === concSecond.id && entry.waiting), 'security: the second waiting item is still waiting')
+const concDec2 = await decide(concSecond.id, 'once', undefined, 's1')
+assert(concDec2.ok === true, 'security: the second pending item requires and accepts its own confirmation')
+assert((await concP2) === 'allowed-once', 'security: the second held call resolves only after its own confirmation')
+await post({ callId: 'conc-w1', agent, name: 'pwsh' })
+await post({ callId: 'conc-w2', agent, name: 'pwsh' })
+
 // 12) 默认配置 = interruptOnDecision: 'model' —— 是否在模型思考时打断，交给模型自己决定
 const routes2 = []
 const tools2 = []

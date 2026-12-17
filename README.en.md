@@ -20,7 +20,8 @@ Sessions with a parked approval show the same orange dot the native approval flo
 
 - Anything needing approval returns "parked, not executed" immediately; the model keeps working. You clear the pending list once and it carries on.
 - Questions wait at most 20 seconds, then the model continues; the question card stays and can be answered whenever.
-- Approvals are session-scoped: another session cannot decide your pending items.
+- Approvals are session-scoped: another session cannot decide your pending items. Concurrent identical-parameter waits each get their own pending item and confirmation — one approval never releases another call.
+- "Allow once" releases exactly one matching retry (a per-session, per-fingerprint one-shot grant queue, consumed on use); later or cross-session calls cannot reuse it.
 
 ## What changes
 
@@ -45,8 +46,9 @@ native approval, it does nothing and never raises the session policy on its own
 2. **Rewrite the tool result** so the model sees "parked as #A1 — do not wait, do not
    retry blindly; cancel it if you solved it another way".
 3. **Continue**: the same assistant turn carries on with other work.
-4. **Decide**: allow once (one-shot grant, fingerprint-matched, 5-minute TTL, consumed
-   on use), allow every same-class request for this conversation, deny with a note, or
+4. **Decide**: allow once (a queue of session-scoped, fingerprint-matched one-shot grants
+   with a 5-minute TTL each, consumed one per matching retry), allow every same-class
+   request for this conversation, deny with a note, or
    dismiss.
 5. **Deliver** (optionally interrupting): a host event (`source.kind = 'deferred-approval'`)
    wakes the model (`agent.followup`) or steers it at the next step boundary
@@ -143,10 +145,11 @@ dsh plugin --profile web add github:Haoming0311/dsh-deferred-approvals
 node test/run.mjs
 ```
 
-Zero-dependency regression suite (Node ≥18, exit code 0 = all pass). 76 assertions: parking
+Zero-dependency regression suite (Node ≥18, exit code 0 = all pass): parking
 and result rewriting, the three delivery branches (interrupt / steer / followup),
 fingerprint grants, ledger answers, late allow and late deny, double-click idempotency,
-cross-session `sessionId` rejection, `/state` exposing `decided`, class rules with batch
+cross-session `sessionId` rejection, session-scoped same-parameter pending items,
+separate confirmation for concurrent identical waits, `/state` exposing `decided`, class rules with batch
 approval, the `interruptOnDecision: model` switch (default no interrupt / opt-in
 interrupt / opt-out back to steer / `clear` / fixed-value refusal), and the wait tiers
 (per-call marker overrides the session policy, inline approval without a host event,
@@ -160,6 +163,9 @@ timeout notice and retry, forever, abort while waiting).
   service rejects before the waterfall, so the plugin never sees the request.
 - **Retry matching uses the argument fingerprint**: the model must retry with the same
   effective arguments (`justification` / `description` / `timeoutMs` do not participate).
+- **No shared pending item for identical parameters**: concurrent identical waits each
+  get their own item and must be confirmed separately; one "allow once" grants a single
+  matching retry and is consumed on use.
 - **No auto-execution after approval**: the model retries the original call itself, so the
   tool call stays in the session log and the UI.
 - **Interrupting only happens during pure thinking**: while a tool is running the decision
