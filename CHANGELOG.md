@@ -1,5 +1,12 @@
 # 更新记录
 
+## 0.4.7 (2026-12-17)
+
+- 按 dshopen.org 收录审核建议，撤销会话规则也校验所属会话：
+  - `revokeRule(ruleId, sessionId)` 与 `/api/deferred-approvals/revoke` 现在要求 `sessionId`，只允许创建该规则的会话撤销；缺 `sessionId` 返回 `session-required`，别的会话的 ruleId 返回 `not-found` 且规则不受影响。
+  - 客户端调用撤销时带上当前 `sessionId`。
+  - 回归测试新增缺 sessionId / 错会话 / 所属会话撤销及撤销后同类调用重新挂起的断言。
+
 ## 0.4.6 (2026-12-17)
 
 - 修复 dshopen.org 审核指出的一次性授权与并发隔离问题：

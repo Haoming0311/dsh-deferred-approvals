@@ -370,6 +370,28 @@ assert((await concP2) === 'allowed-once', 'security: the second held call resolv
 await post({ callId: 'conc-w1', agent, name: 'pwsh' })
 await post({ callId: 'conc-w2', agent, name: 'pwsh' })
 
+// 11i) 撤销会话规则也按会话归属校验：缺 sessionId / 别的会话都不能撤销
+const revokeRoute = routes.find((r) => r.path === '/api/deferred-approvals/revoke')
+async function revokeRuleReq(ruleId, sessionId) {
+  const body = { ruleId }
+  if (sessionId !== undefined) body.sessionId = sessionId
+  const res = await revokeRoute.fetch(new Request('http://localhost/revoke', { method: 'POST', body: JSON.stringify(body) }))
+  return res.json()
+}
+const ruleSnap = await stateSnapshot()
+const sessionRule = ruleSnap.rules.find((entry) => entry.toolName === 'pwsh' && entry.mode === 'danger-full-access')
+assert(Boolean(sessionRule), 'security: session rule exists before revoke checks')
+const noSessionRevoke = await revokeRuleReq(sessionRule.id)
+assert(noSessionRevoke.ok === false && noSessionRevoke.error === 'session-required', 'security: revoke rule without sessionId rejected')
+const wrongSessionRevoke = await revokeRuleReq(sessionRule.id, 's3')
+assert(wrongSessionRevoke.ok === false && wrongSessionRevoke.error === 'not-found', 'security: another session cannot revoke this session rule')
+assert((await stateSnapshot()).rules.some((entry) => entry.id === sessionRule.id), 'security: failed revoke leaves the rule untouched')
+const ownSessionRevoke = await revokeRuleReq(sessionRule.id, 's1')
+assert(ownSessionRevoke.ok === true, 'security: owner session can revoke its rule')
+assert((await stateSnapshot()).rules.every((entry) => entry.id !== sessionRule.id), 'security: revoked rule is gone')
+assert((await attempt('rv-after', { ...ARGS2, command: 'after-rule-revoked' })) === 'rejected', 'security: same-class call pends again after rule revoke')
+await post({ callId: 'rv-after', agent, name: 'pwsh' })
+
 // 12) 默认配置 = interruptOnDecision: 'model' —— 是否在模型思考时打断，交给模型自己决定
 const routes2 = []
 const tools2 = []

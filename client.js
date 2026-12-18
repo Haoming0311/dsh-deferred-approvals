@@ -273,7 +273,7 @@ window.__ModuleLoader__.load({
             await fetchJSON(`${API}/revoke`, {
               method: 'POST',
               headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ ruleId }),
+              body: JSON.stringify({ ruleId, sessionId }),
             })
             await store.refresh?.()
           } catch (cause) {

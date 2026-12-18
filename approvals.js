@@ -1025,9 +1025,13 @@ export function apply(ctx, rawConfig) {
     return `[宿主事件] 用户批准了 #${entry.id}（${entry.toolName}${mode}）${context}；一次性授权已记录（${cfg.grantMinutes} 分钟内有效）。若原操作仍需执行，用相同参数重试即可自动放行；已完成则不要重做。`
   }
 
-  function revokeRule(ruleId) {
+  function revokeRule(ruleId, sessionId) {
     const rule = state.rules.get(typeof ruleId === 'string' ? ruleId : '')
     if (!rule) return { ok: false, error: 'not-found' }
+    // 会话规则属于创建它的会话；别的会话不能按猜测的 ruleId 撤销。
+    if (typeof sessionId !== 'string' || sessionId === '' || rule.sessionId !== sessionId) {
+      return { ok: false, error: 'not-found' }
+    }
     state.rules.delete(rule.id)
     audit('rule-revoked', { id: rule.id, toolName: rule.toolName })
     return { ok: true }
@@ -1397,7 +1401,10 @@ export function apply(ctx, rawConfig) {
         fetch: async (request) => {
           const body = await readJson(request)
           if (!body || typeof body.ruleId !== 'string') return jsonResponse(400, { ok: false, error: 'bad-request' })
-          return jsonResponse(200, revokeRule(body.ruleId))
+          if (typeof body.sessionId !== 'string' || body.sessionId === '') {
+            return jsonResponse(400, { ok: false, error: 'session-required' })
+          }
+          return jsonResponse(200, revokeRule(body.ruleId, body.sessionId))
         },
       },
     ]
