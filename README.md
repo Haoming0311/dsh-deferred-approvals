@@ -4,7 +4,7 @@
 [![npm downloads](https://img.shields.io/npm/dm/dsh-deferred-approvals)](https://www.npmjs.com/package/dsh-deferred-approvals)
 [![license](https://img.shields.io/npm/l/dsh-deferred-approvals)](https://github.com/Haoming0311/dsh-deferred-approvals/blob/main/LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/Haoming0311/dsh-deferred-approvals)](https://github.com/Haoming0311/dsh-deferred-approvals)
-[![dsh plugin](https://img.shields.io/badge/dsh-plugin-4B32C3)](https://awesome-dsh-plugin.com/p/Haoming0311/dsh-deferred-approvals/)
+[![dsh plugin](https://img.shields.io/badge/dsh-plugin-4B32C3)](https://github.com/topics/dsh-plugin)
 
 
 > 🌐 **English below** — [jump to the English version](#english), or open [README.en.md](README.en.md) directly.　中文版在前，英文版在本文末尾。
@@ -26,7 +26,7 @@
 - 审批带会话归属校验：别的会话批不了你这里的待办；相同参数的并发等待也各自生成待办、分别确认，不共享一次允许。
 - 「允许一次」只放行一次对应的调用重试（一次性授权队列，消费即销）；别的会话或之后的同参调用不会白拿授权。
 
-**预期省时（实测）**：近期 210 次 `ask_user_question` 调用里，有 **91 次**被模型自己显式传了更长的 `timeout`（120/180/300/-1 等），把 20 秒定时提问重新变回长时间阻塞；装上这版后，这类调用会在执行前被拒绝并引导去掉参数重试，问题最多等 20 秒就交还回合。审批方面，原来一次授权会让整条回合干等，现在模型并行推进其它子任务——按常见一次等人工 2–10 分钟估算，这段时间里 **约 80% 以上**的纯等待可以拿来继续干活（实际取决于你多久回来批准）。
+**预期省时（其中 91/210 为实测）**：近期 210 次 `ask_user_question` 调用里，有 **91 次**被模型自己显式传了更长的 `timeout`（120/180/300/-1 等），把 20 秒定时提问重新变回长时间阻塞；装上这版后，这类调用会在执行前被拒绝并引导去掉参数重试，问题最多等 20 秒就交还回合。审批方面，原来一次授权会让整条回合干等，现在模型并行推进其它子任务——按常见一次等人工 2–10 分钟估算，这段时间里 **约 80% 以上**的纯等待可以拿来继续干活（实际取决于你多久回来批准）。
 
 ## 权限边界（关键）
 
@@ -212,6 +212,10 @@ npm view dsh-deferred-approvals version dist-tags --json
 
 ---
 
+## 反馈与 Star
+
+审批没按预期挂起、放行或按会话隔离，欢迎到 [Issues](https://github.com/Haoming0311/dsh-deferred-approvals/issues) 反馈；如果它帮你把等待时间省回来了，点个 [⭐ Star](https://github.com/Haoming0311/dsh-deferred-approvals) 让更多人发现它。
+
 # English
 
 > Also available as a standalone file: [README.en.md](README.en.md).
@@ -233,7 +237,7 @@ retried with a one-shot grant.
 - Questions wait at most 20 seconds, then the model continues; the question card stays and can be answered whenever.
 - Approvals are session-scoped: another session cannot decide your pending items.
 
-**Expected savings (measured):** in the last 210 `ask_user_question` calls, **91** were explicitly given a longer `timeout` by the model (120 / 180 / 300 / -1), turning the 20-second timed question back into a long block. With this release those calls are denied before execution and told to retry without the parameter; a question returns control after at most 20 seconds. For approvals, one request used to freeze the whole turn until you clicked; now the model keeps working on other subtasks — based on a typical 2–10 minute wait for a human decision, roughly **80%+** of that wall-clock wait can be spent on useful work (how much depends on how fast you come back to approve).
+**Expected savings (the 91/210 figure is measured):** in the last 210 `ask_user_question` calls, **91** were explicitly given a longer `timeout` by the model (120 / 180 / 300 / -1), turning the 20-second timed question back into a long block. With this release those calls are denied before execution and told to retry without the parameter; a question returns control after at most 20 seconds. For approvals, one request used to freeze the whole turn until you clicked; now the model keeps working on other subtasks — based on a typical 2–10 minute wait for a human decision, roughly **80%+** of that wall-clock wait can be spent on useful work (how much depends on how fast you come back to approve).
 
 ## What changes
 
