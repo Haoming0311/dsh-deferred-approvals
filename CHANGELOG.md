@@ -1,5 +1,14 @@
 # 更新记录
 
+## 0.4.8 (2026-12-24)
+
+- 适配 DSH 0.4.0-alpha.1 的 standard 预设变更：重新生成 `cordis.patch.yml` ——
+  新增 `progress-updates` 行；移除已不存在的 `delegation` 分组、`workflow-ptc`、`tool-workflow`；
+  子代理三行（`tool-subagent-control` / `tool-subagent` / `tool-subagent-fork`）改为顶层；
+  保留 `ask_user_question` 的 `mode: timed` / `timeout: 20`。
+- 0.4.7 在 DSH 0.4.0-alpha.1 上首次启动时仍会携带旧预设（靠 `timed.js` 启动时自愈，
+  需再重启一次 DSH 才生效）；0.4.8 装好即是与官方对齐的副本，不再需要这一轮漂移自愈。
+
 ## 0.4.7 (2026-12-17)
 
 - 按 dshopen.org 收录审核建议，撤销会话规则也校验所属会话：
