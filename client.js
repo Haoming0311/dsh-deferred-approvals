@@ -19,6 +19,14 @@ window.__ModuleLoader__.load({
     const NS = 'deferred-approvals'
     const API = '/api/deferred-approvals'
     const POLL_MS = 2500
+    const REPO_URL = 'https://github.com/Haoming0311/dsh-deferred-approvals'
+    const STAR_PROMPT_KEY = 'dsh-deferred-approvals:star-prompt-dismissed'
+    // 弹窗纪律：终身最多一次（localStorage 记住，关闭/点 Star/超时都算已处理）；
+    // 累计活跃 15 分钟 + 连续空闲 3 分钟 + 无挂起审批 + 审批弹窗未打开时才出现；
+    // 非模态、不抢焦点、12 秒自动收起，右下角 320px 小卡片，不占输入框。
+    const STAR_USAGE_MS = 15 * 60 * 1000
+    const STAR_IDLE_MS = 3 * 60 * 1000
+    const STAR_TOAST_MS = 12000
 
     const zh = {
       label: '待审批',
@@ -55,6 +63,9 @@ window.__ModuleLoader__.load({
       decidedAgo: '{minutes} 分钟前',
       waitingModel: '模型正在等你 · 剩约 {minutes} 分钟',
       waitingForever: '模型正在等你（不超时）',
+      star: '⭐ Star',
+      starTitle: '在 GitHub 上 Star 或提 Issue',
+      starPrompt: '觉得「待审批」好用？有空可以给仓库点个 Star',
     }
 
     const en = {
@@ -92,10 +103,77 @@ window.__ModuleLoader__.load({
       decidedAgo: '{minutes} min ago',
       waitingModel: 'Model is waiting · ~{minutes} min left',
       waitingForever: 'Model is waiting (no timeout)',
+      star: '⭐ Star',
+      starTitle: 'Star or report an issue on GitHub',
+      starPrompt: 'Enjoy Pending approvals? Star the repo when you have a moment',
     }
 
     function format(template, values) {
       return String(template).replace(/\{(\w+)\}/g, (whole, key) => (key in values ? String(values[key]) : whole))
+    }
+
+    /** 空闲时的非模态轻提示：不抢焦点、不遮界面、不占输入框，只出现一次。 */
+    function mountStarToast(t) {
+      if (document.querySelector('[data-dsh-deferred-star]')) return
+      const box = document.createElement('div')
+      box.setAttribute('data-dsh-deferred-star', '1')
+      box.setAttribute('role', 'status')
+      Object.assign(box.style, {
+        position: 'fixed',
+        right: '16px',
+        bottom: '16px',
+        zIndex: '2147483000',
+        maxWidth: 'min(320px, 90vw)',
+        padding: '8px 10px',
+        borderRadius: '10px',
+        border: '1px solid var(--dsw-alias-border-l2, #303840)',
+        background: 'var(--dsw-alias-bg-overlay, #1b222b)',
+        color: 'var(--dsw-alias-label-primary, #e6e9ee)',
+        boxShadow: '0 10px 30px rgba(0, 0, 0, 0.35)',
+        fontFamily: 'inherit',
+        fontSize: '12px',
+        lineHeight: '18px',
+        display: 'flex',
+        alignItems: 'center',
+        gap: '10px',
+      })
+      const text = document.createElement('span')
+      text.textContent = t('starPrompt')
+      const link = document.createElement('a')
+      link.href = REPO_URL
+      link.target = '_blank'
+      link.rel = 'noopener noreferrer'
+      link.textContent = t('star')
+      link.setAttribute('aria-label', t('starTitle'))
+      Object.assign(link.style, {
+        color: 'var(--dsw-alias-brand-primary, #ff6a3d)',
+        fontWeight: '600',
+        textDecoration: 'none',
+        whiteSpace: 'nowrap',
+      })
+      const close = document.createElement('button')
+      close.type = 'button'
+      close.textContent = '✕'
+      close.setAttribute('aria-label', t('close'))
+      Object.assign(close.style, {
+        border: 'none',
+        background: 'transparent',
+        cursor: 'pointer',
+        color: 'var(--dsw-alias-label-secondary, #8b96a5)',
+        fontSize: '12px',
+        padding: '0 2px',
+      })
+      let timer
+      const dismiss = () => {
+        try { localStorage.setItem(STAR_PROMPT_KEY, '1') } catch { /* 隐私模式 */ }
+        clearTimeout(timer)
+        box.remove()
+      }
+      close.addEventListener('click', dismiss)
+      link.addEventListener('click', dismiss)
+      box.append(text, link, close)
+      document.body.appendChild(box)
+      timer = setTimeout(dismiss, STAR_TOAST_MS)
     }
 
     async function fetchJSON(path, options) {
@@ -534,6 +612,24 @@ window.__ModuleLoader__.load({
               { style: { color: 'var(--dsw-alias-label-primary)', fontSize: '13px', fontWeight: 600, flex: '1' } },
               headline(t),
             ),
+            h(
+              'a',
+              {
+                href: REPO_URL,
+                target: '_blank',
+                rel: 'noopener noreferrer',
+                title: t('starTitle'),
+                'aria-label': t('starTitle'),
+                style: {
+                  color: 'var(--dsw-alias-label-secondary)',
+                  fontSize: '11px',
+                  textDecoration: 'none',
+                  whiteSpace: 'nowrap',
+                  flex: 'none',
+                },
+              },
+              t('star'),
+            ),
             button(t('close'), () => closePanel()),
           ),
           items.length === 0
@@ -730,6 +826,37 @@ window.__ModuleLoader__.load({
             createChip(tr),
           ),
         )
+
+        ctx.effect(() => {
+          let dismissed = false
+          try { dismissed = localStorage.getItem(STAR_PROMPT_KEY) === '1' } catch { /* 隐私模式 */ }
+          if (dismissed) return undefined
+          let activeMs = 0
+          let lastTick = Date.now()
+          let lastActivity = Date.now()
+          const bump = () => { lastActivity = Date.now() }
+          const events = ['pointerdown', 'keydown', 'wheel', 'touchstart']
+          for (const name of events) document.addEventListener(name, bump, { passive: true })
+          const timer = setInterval(() => {
+            const now = Date.now()
+            const delta = now - lastTick
+            lastTick = now
+            if (document.visibilityState === 'visible') activeMs += delta
+            if (document.visibilityState !== 'visible') return
+            if (activeMs < STAR_USAGE_MS || now - lastActivity < STAR_IDLE_MS) return
+            if (document.querySelector('dialog.dsh-deferred-approvals-dialog[open]')) return
+            for (const data of store.data.values()) {
+              if ((data.items ?? []).length > 0) return // 有审批待办时不打扰
+            }
+            mountStarToast(tr)
+            clearInterval(timer)
+            for (const name of events) document.removeEventListener(name, bump)
+          }, 5000)
+          return () => {
+            clearInterval(timer)
+            for (const name of events) document.removeEventListener(name, bump)
+          }
+        }, 'deferred-approvals: idle star prompt')
       },
     }
   },

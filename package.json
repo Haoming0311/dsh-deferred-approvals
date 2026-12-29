@@ -1,6 +1,6 @@
 {
   "name": "dsh-deferred-approvals",
-  "version": "0.4.8",
+  "version": "0.4.9",
   "type": "module",
   "license": "MIT",
   "homepage": "https://github.com/Haoming0311/dsh-deferred-approvals#readme",
@@ -26,6 +26,9 @@
     "check-preset-drift.mjs",
     "locale/*.json",
     "icon.svg",
+    "assets/icon.png",
+    "screenshots.json",
+    "screenshots/01-approvals.png",
     "README.md",
     "CHANGELOG.md",
     "README.en.md",

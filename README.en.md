@@ -11,6 +11,18 @@ Non-blocking interactions for DeepSeek Harness. Two halves in one bundle:
 
 Sessions with a parked approval show the same orange dot the native approval flow uses.
 
+## Catalog permission scan explained
+
+The plugin catalog's static scan flags "write files / read files / network access / environment variables". Each maps to a concrete use:
+
+| Scan flag | Actual use |
+| --- | --- |
+| Write / read files | `timed.js` reads and self-heals `cordis.patch.yml` on preset drift (writes `.tmp` then renames atomically); no other file I/O |
+| Network access | `client.js` only fetches same-origin `/api/deferred-approvals/*`; `REPO_URL` is just a user-clicked link |
+| Environment variables | `timed.js` only reads `process.env.DSH_INSTALL_ROOT` to locate the install tree |
+
+No telemetry, no reading `~/.dsh/.credentials.yaml`, no outbound data.
+
 ## The friction this removes
 
 - One tool call waits for an approval click, so the whole turn sits idle while you are in a meeting or away from the desk.
